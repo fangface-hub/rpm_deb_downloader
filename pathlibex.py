@@ -4,7 +4,6 @@
 import json
 import os
 import platform
-import sys
 from pathlib import Path
 
 
@@ -24,33 +23,20 @@ def ensure_trailing_slash(url: str) -> str:
 
 
 def get_app_dir() -> Path:
-    """アプリケーションのルートディレクトリを取得.
+    """同梱リソース(tools/locales/pyproject.toml)のルートディレクトリを取得.
 
-    Get application root directory.
+    Get the root directory of bundled resources.
 
-    PyInstaller/Nuitkaなどでビルドされた場合は実行ファイルの
-    ディレクトリ、開発環境ではスクリプトのディレクトリを返します。
+    Nuitka onefile では実行時の展開先、standalone/開発環境ではソース
+    ディレクトリがこのモジュールの配置先と一致するため、常に
+    ``__file__`` を基準にします。
 
     Returns
     -------
     Path
-        アプリケーションのルートディレクトリ
+        同梱リソースのルートディレクトリ
     """
-    # 実行時に起動したパスを最優先で確認（Nuitka onefile対策）
-    if sys.argv and sys.argv[0]:
-        launch_path = Path(sys.argv[0]).resolve()
-        if launch_path.suffix.lower() == ".exe":
-            return launch_path.parent
-
-    if '__compiled__' in globals():
-        # Nuitka standalone / onefile フォールバック
-        return Path(sys.executable).resolve().parent
-    if getattr(sys, 'frozen', False):
-        # PyInstallerでビルドされた場合
-        return Path(sys.executable).parent
-    else:
-        # 通常のPythonスクリプトとして実行される場合
-        return Path(__file__).parent
+    return Path(__file__).resolve().parent
 
 
 def get_default_data_dir() -> Path:

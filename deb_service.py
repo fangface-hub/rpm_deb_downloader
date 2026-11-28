@@ -73,7 +73,9 @@ class DebService(PackageService):
                 logger.info("[deb] would download %s", url)
                 continue
             logger.info("[deb] downloading %s", url)
-            self.download_with_resume(url, dest)
+            sha256 = meta.get("sha256")
+            self.download_with_resume(
+                url, dest, checksum=("sha256", sha256) if sha256 else None)
 
     def _collect_metadata(self, repos: list[ServiceRepo]) -> dict:
         """リポジトリURLのリストから、パッケージ名をキーとするパッケージ情報の辞書を収集する.
@@ -99,10 +101,16 @@ class DebService(PackageService):
                 name = paragraph.get("Package")
                 if not name or name in packages:
                     continue
+                depends = ", ".join(
+                    value for value in (paragraph.get("Pre-Depends"),
+                                        paragraph.get("Depends")) if value)
                 packages[name] = {
                     "depends":
-                    self._parser.parse_depends(paragraph.get("Depends")),
+                    self._parser.parse_depends_groups(depends),
+                    "provides":
+                    self._parser.parse_provides(paragraph.get("Provides")),
                     "filename": paragraph.get("Filename"),
+                    "sha256": paragraph.get("SHA256"),
                     "base_url": base_url,
                 }
         return packages
@@ -121,6 +129,20 @@ class DebService(PackageService):
         set
             解決された必要なパッケージ名のセット.
         """
+        providers = {}
+        for pkg_name, meta in packages.items():
+            for virtual in meta.get("provides", []):
+                providers.setdefault(virtual, pkg_name)
+
+        def pick(alternatives: list) -> str | None:
+            for alt in alternatives:
+                if alt in packages:
+                    return alt
+            for alt in alternatives:
+                if alt in providers:
+                    return providers[alt]
+            return None
+
         required = set()
         queue = list(package_names)
 
@@ -128,13 +150,18 @@ class DebService(PackageService):
             name = queue.pop(0)
             if name in required:
                 continue
+            if name not in packages and name in providers:
+                name = providers[name]
+                if name in required:
+                    continue
             required.add(name)
 
             meta = packages.get(name)
             if not meta:
                 continue
-            for dep in meta["depends"]:
-                if dep not in required:
+            for group in meta["depends"]:
+                dep = pick(group)
+                if dep and dep not in required:
                     queue.append(dep)
 
         return required

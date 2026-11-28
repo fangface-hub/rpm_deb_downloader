@@ -110,10 +110,22 @@ class RpmService(PackageService):
                 except (AttributeError, TypeError):
                     pass
             info["location"] = location
+            info["checksum"] = self._lookup_checksum(pkg)
             resolved.append(info)
             logger.info("[rpm] resolved package: %s %s %s @ %s", info["name"],
                         info["evr"], info["arch"], info["repo"])
         return resolved
+
+    @staticmethod
+    def _lookup_checksum(pkg) -> tuple[str, str] | None:
+        """Return (algorithm, hex digest) of the package if available."""
+        try:
+            chksum = pkg.lookup_checksum(solv.SOLVABLE_CHECKSUM)
+            if chksum:
+                return chksum.typestr(), chksum.hex()
+        except (AttributeError, TypeError, RuntimeError):
+            pass
+        return None
 
     def download(self,
                  resolved: list,
@@ -147,7 +159,7 @@ class RpmService(PackageService):
                 logger.info("[rpm] would download %s", url)
                 continue
             logger.info("[rpm] downloading %s", url)
-            self.download_with_resume(url, dest)
+            self.download_with_resume(url, dest, checksum=pkg.get("checksum"))
 
         if missing_locations:
             logger.info("[rpm] missing location total: %d", missing_locations)

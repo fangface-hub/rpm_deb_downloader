@@ -1,11 +1,11 @@
 #!python3
 """パッケージサービスの抽象基底クラスを定義するモジュール."""
 import os
-import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum, auto
 
+from checksumex import file_digest
 from http_client import HttpClient
 from loggingex import generate_logger
 
@@ -88,7 +88,8 @@ class PackageService(ABC):
                              url: str,
                              dest: str,
                              chunk_size: int = 1024 * 1024,
-                             max_retries: int = 3) -> None:
+                             max_retries: int = 3,
+                             checksum: tuple[str, str] | None = None) -> None:
         """ダウンロード再開機能付きダウンロード（堅牢化: リトライ・分割保存）.
 
         Parameters
@@ -101,6 +102,9 @@ class PackageService(ABC):
             ダウンロードするチャンクのサイズ（バイト単位, default is 1MB).
         max_retries : int, optional
             ダウンロード失敗時の最大リトライ回数 (default is 3).
+        checksum : tuple[str, str], optional
+            (アルゴリズム, 16進ダイジェスト)。指定時はダウンロード後に検証し、
+            不一致ならファイルを削除して RuntimeError を送出する.
 
         Returns
         -------
@@ -127,42 +131,44 @@ class PackageService(ABC):
                     if response.status_code == 416:
                         logger.info("[package_service] already complete: %s",
                                     dest)
+                        self._verify_download(dest, checksum)
                         return
                     response.raise_for_status()
+                    if mode == "ab" and response.status_code != 206:
+                        # サーバーが Range を無視した場合は最初から書き直す
+                        mode = "wb"
                     with open(dest, mode) as handle:
                         for chunk in response.iter_content(
                                 chunk_size=chunk_size):
                             if chunk:
                                 handle.write(chunk)
+                self._verify_download(dest, checksum)
                 logger.info("[package_service] download succeeded: %s", dest)
                 return
-            except (OSError, AttributeError) as e:
+            except (OSError, AttributeError, ImportError) as e:
                 attempt += 1
                 logger.warning(
                     "[package_service] download failed (attempt %d/%d): %s",
                     attempt, max_retries, e)
-                sys.stderr.flush()
                 if attempt >= max_retries:
                     logger.error(
                         "[package_service] download failed after %d attempts: "
                         "%s", max_retries, url)
-                    sys.stderr.flush()
                     raise
-                else:
-                    logger.info("[package_service] retrying download: %s", url)
-                    sys.stdout.flush()
-            except ImportError as e:
-                attempt += 1
-                logger.warning(
-                    "[package_service] download failed (attempt %d/%d): %s",
-                    attempt, max_retries, e)
-                sys.stderr.flush()
-                if attempt >= max_retries:
-                    logger.error(
-                        "[package_service] download failed after %d attempts: "
-                        "%s", max_retries, url)
-                    sys.stderr.flush()
-                    raise
-                else:
-                    logger.info("[package_service] retrying download: %s", url)
-                    sys.stdout.flush()
+                logger.info("[package_service] retrying download: %s", url)
+
+    @staticmethod
+    def _verify_download(dest: str, checksum: tuple[str, str] | None) -> None:
+        """Verify the downloaded file; remove it and raise on mismatch."""
+        if not checksum:
+            return
+        algorithm, expected = checksum
+        try:
+            actual = file_digest(dest, algorithm)
+        except ValueError:
+            logger.warning("[package_service] unsupported checksum: %s",
+                           algorithm)
+            return
+        if actual.lower() != expected.lower():
+            os.remove(dest)
+            raise RuntimeError(f"Checksum mismatch: {dest}")

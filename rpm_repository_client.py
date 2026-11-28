@@ -2,9 +2,10 @@
 """RPM repository client."""
 import gzip
 import lzma
-import xml.etree.ElementTree as ET
+import defusedxml.ElementTree as ET
 
 from http_client import HttpClient
+from checksumex import verify_checksum
 from pathlibex import ensure_trailing_slash
 
 
@@ -46,18 +47,28 @@ class RpmRepositoryClient:
         repomd = repomd_response.text
         root = ET.fromstring(repomd)
 
+        ns = "{http://linux.duke.edu/metadata/repo}"
         primary_href = None
-        for data in root.findall("{http://linux.duke.edu/metadata/repo}data"):
+        checksum = None
+        for data in root.findall(f"{ns}data"):
             if data.get("type") == "primary":
-                primary_href = data.find(
-                    "{http://linux.duke.edu/metadata/repo}location").get("href")
+                primary_href = data.find(f"{ns}location").get("href")
+                checksum_node = data.find(f"{ns}checksum")
+                if checksum_node is not None and checksum_node.text:
+                    checksum = (checksum_node.get("type"),
+                                checksum_node.text)
                 break
 
         if not primary_href:
             raise RuntimeError(f"Primary metadata not found for {repo_url}")
 
         primary_url = repo_url + primary_href
-        primary_blob = self._http.get(primary_url).content
+        primary_response = self._http.get(primary_url)
+        primary_response.raise_for_status()
+        primary_blob = primary_response.content
+        if checksum and not verify_checksum(primary_blob, *checksum):
+            raise RuntimeError(
+                f"Checksum mismatch for primary metadata: {primary_url}")
         return self._decompress_primary(primary_href, primary_blob)
 
     def _decompress_primary(self, href, blob):
