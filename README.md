@@ -40,7 +40,7 @@ GUIでは、パッケージ入力はテキスト入力ではなくJSONファイ�
 
 ## Build release with Nuitka
 
-PyInstaller の代わりに Nuitka を使って Windows 向けの配布物を生成します。
+Nuitka を使って Windows 向けの配布物を生成します。
 このリポジトリでは onefile ビルドを前提にしています。
 
 ### Release prerequisites

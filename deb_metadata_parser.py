@@ -49,8 +49,41 @@ class DebMetadataParser:
             yield paragraph
 
     @staticmethod
+    def _clean_name(token: str) -> str:
+        """Strip version, architecture qualifier and spaces from a name."""
+        name = token.strip().split("(")[0].split("[")[0].split("<")[0]
+        name = name.strip().split(" ")[0]
+        return name.split(":")[0]
+
+    @staticmethod
+    def parse_depends_groups(depends_field: str) -> list:
+        """Parse a Depends-like field into groups of alternatives.
+
+        Parameters
+        ----------
+        depends_field : str
+            The raw Depends/Pre-Depends field value.
+        Returns
+        -------
+        list
+            A list of groups; each group is a list of alternative names.
+        """
+        if not depends_field:
+            return []
+
+        groups = []
+        for entry in depends_field.split(","):
+            names = [
+                DebMetadataParser._clean_name(alt) for alt in entry.split("|")
+            ]
+            names = [name for name in names if name]
+            if names:
+                groups.append(names)
+        return groups
+
+    @staticmethod
     def parse_depends(depends_field: str) -> list:
-        """Parse the Depends field from a control paragraph.
+        """Parse the Depends field into the first alternative of each group.
 
         Parameters
         ----------
@@ -61,20 +94,18 @@ class DebMetadataParser:
         list
             A list of package names that are dependencies.
         """
+        return [
+            group[0]
+            for group in DebMetadataParser.parse_depends_groups(depends_field)
+        ]
 
-        if not depends_field:
-            return []
-
-        deps = []
-        for entry in depends_field.split(","):
-            entry = entry.strip()
-            if not entry:
-                continue
-            first_alt = entry.split("|")[0].strip()
-            name = first_alt.split(" ")[0].strip()
-            if name:
-                deps.append(name)
-        return deps
+    @staticmethod
+    def parse_provides(provides_field: str) -> list:
+        """Parse the Provides field into a list of virtual package names."""
+        return [
+            name for group in DebMetadataParser.parse_depends_groups(
+                provides_field) for name in group
+        ]
 
     @staticmethod
     def repo_base_url(repo_url: str) -> str:

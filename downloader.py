@@ -4,7 +4,6 @@
 
 import json
 import os
-import sys
 
 import pathlibex
 from deb_service import DebService
@@ -40,11 +39,11 @@ def _is_git_lfs_pointer(file_path) -> bool:
 def run(
     package_names,
     output_dir: str = "downloads",
-    repos: list[ServiceRepo] = None,
+    repos: list[ServiceRepo] | None = None,
     arch: str = "x86_64",
     dry_run: bool = False,
     rpm_probe: bool = False,
-    package_requests: list[PackageRequest] = None,
+    package_requests: list[PackageRequest] | None = None,
 ) -> dict:
     """
     package_names : list
@@ -86,62 +85,25 @@ def run(
             "output_dir: %s", "arch: %s", "dry_run: %s", "rpm_probe: %s"
         ]), rpm_package_names, deb_package_names, output_dir, arch, dry_run,
         rpm_probe)
+    repos = repos or []
     os.makedirs(output_dir, exist_ok=True)
     results = {}
     if rpm_package_names:
         try:
             from rpm_service import RpmService
-        except (ModuleNotFoundError, ImportError) as ex:
-            solv_missing = (isinstance(ex, ModuleNotFoundError)
-                            and ex.name == "solv")
-            solv_import_error = (isinstance(ex, ImportError)
-                                 and "solv" in str(ex))
-            if solv_missing or solv_import_error:
-                app_dir = pathlibex.get_app_dir()
-                candidate_paths = [
-                    app_dir / "tools" / "bin",
-                    app_dir / "_internal" / "tools" / "bin",
-                ]
-                for candidate in candidate_paths:
-                    candidate_str = str(candidate)
-                    if candidate.exists() and candidate_str not in sys.path:
-                        sys.path.insert(0, candidate_str)
-                try:
-                    from rpm_service import RpmService
-                except (ModuleNotFoundError, ImportError) as second_ex:
-                    if (isinstance(second_ex, ModuleNotFoundError)
-                            and second_ex.name
-                            == "solv") or (isinstance(second_ex, ImportError)
-                                           and "solv" in str(second_ex)):
-                        raise RuntimeError("RPM機能に必要な 'solv' モジュールが見つかりません。"
-                                           " libsolvのWindowsビルド成果物"
-                                           "（solv.py / solv.dll / solvext.dll）"
-                                           "を同梱してください。") from second_ex
-                    raise
-                except SyntaxError as second_ex:
-                    broken_candidates = [
-                        candidate / "solv.py" for candidate in candidate_paths
-                    ]
-                    if any(file_path.exists() and _is_git_lfs_pointer(file_path)
-                           for file_path in broken_candidates):
-                        raise RuntimeError(
-                            "RPM機能に必要な tools/bin/solv.py が Git LFS ポインタのままです。"
-                            " 配布物作成時に Git LFS を有効化し、実体ファイルを同梱してください。"
-                        ) from second_ex
-                    raise
-            else:
-                raise
         except SyntaxError as ex:
-            app_dir = pathlibex.get_app_dir()
-            candidate_paths = [
-                app_dir / "tools" / "bin" / "solv.py",
-                app_dir / "_internal" / "tools" / "bin" / "solv.py",
-            ]
-            if any(path.exists() and _is_git_lfs_pointer(path)
-                   for path in candidate_paths):
+            solv_py = pathlibex.get_app_dir() / "tools" / "bin" / "solv.py"
+            if solv_py.exists() and _is_git_lfs_pointer(solv_py):
                 raise RuntimeError(
                     "RPM機能に必要な tools/bin/solv.py が Git LFS ポインタのままです。"
                     " 配布物作成時に Git LFS を有効化し、実体ファイルを同梱してください。") from ex
+            raise
+        except ImportError as ex:
+            if "solv" in str(ex):
+                raise RuntimeError("RPM機能に必要な 'solv' モジュールが見つかりません。"
+                                   " libsolvのWindowsビルド成果物"
+                                   "（solv.py / solv.dll / solvext.dll）"
+                                   "を同梱してください。") from ex
             raise
 
         rpm_service = RpmService()
@@ -154,9 +116,11 @@ def run(
         results["rpm"] = resolved
     else:
         results["rpm"] = []
-    deb_service = DebService()
-    resolved = deb_service.resolve(repos, package_requests)
-    logger.info("Downloading DEB packages")
-    deb_service.download(resolved, output_dir, dry_run=dry_run)
-    results["deb"] = resolved
+    results["deb"] = []
+    if deb_package_names:
+        deb_service = DebService()
+        resolved = deb_service.resolve(repos, package_requests)
+        logger.info("Downloading DEB packages")
+        deb_service.download(resolved, output_dir, dry_run=dry_run)
+        results["deb"] = resolved
     return results

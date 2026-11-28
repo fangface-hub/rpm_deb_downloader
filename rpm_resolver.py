@@ -41,7 +41,6 @@ class RpmResolver:
         app_dir = get_app_dir()
         candidates = [
             app_dir / "tools" / "bin" / filename,
-            app_dir / "_internal" / "tools" / "bin" / filename,
             os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools",
                          "bin", filename),
         ]
